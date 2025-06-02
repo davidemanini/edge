@@ -18,7 +18,7 @@
 #include "log.h"
 #include "egl_common.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
-
+#include "options.h"
 
 
 typedef struct {
@@ -94,7 +94,6 @@ struct zwlr_layer_surface_v1_listener layer_surface_listener = {
 static void surface_frame_callback(
 		void *data, struct wl_callback *cb, uint32_t time) {
   edge *e=data;
-  fsync(2);
   wl_callback_destroy(cb);
   e->frame_callback = NULL;
 
@@ -115,6 +114,8 @@ static int color_edge(edge *e, float alpha, float r, float g, float b){
   
   return 0;
 }
+
+
 static int allocate_edge(status *state, edge *e, uint32_t anchor){
   e->state = state;
   e->layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
@@ -129,7 +130,7 @@ static int allocate_edge(status *state, edge *e, uint32_t anchor){
   assert(e->layer_surface);
 
   e->anchor = anchor;
-  printf("%d %d\n", state->width, state->height);
+  print_log(LOG_DEBUG, "%d %d\n", state->width, state->height);
   
   if(anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP ||
      anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM){
@@ -196,9 +197,9 @@ static void wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
     }
   }
   if( i == 5 ){
-    fprintf(stderr, "Cannot find the proper edge\n");
+    print_log(LOG_ERROR, "Cannot find the proper edge\n");
   }
-  fprintf(stderr, "Edge: %d\n", i);
+  print_log(LOG_DEBUG, "Edge: %d\n", i);
   
   color_edge(&s->e[i], 1, 0, 1, 0); 
 	 // to implement
@@ -213,28 +214,26 @@ static void wl_pointer_leave(void *data, struct wl_pointer *wl_pointer,
 
 static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
 		uint32_t time, wl_fixed_t surface_x, wl_fixed_t surface_y) {
-  //	printf("x: %f, y: %f\n", wl_fixed_to_double(surface_x), wl_fixed_to_double(surface_y));
   status *s = data;
   int x,y;
 
   char *direction;
   edge *e=s->e+s->current_edge;
   char command[256];
+  y = wl_fixed_to_int(surface_y);
   if (e->anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) {
     x = s->width - 2;
-    y = wl_fixed_to_int(surface_y);
     direction = "prev";
   } else if (e->anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) {
-    x = wl_fixed_to_int(surface_x);
-    y = s->height - 2;
+    x = 2;
     direction = "next";
   } else {
     return;
   }
-  sprintf(command, "swaymsg \"seat - cursor set %d %d; workspace %s\"",
-	  x, y, direction);
+  sprintf(command, "swaymsg \"workspace %s; seat - cursor set %d %d\"",
+	  direction, x, y);
 
-  printf("%s\n",command);
+  print_log(LOG_DEBUG, "Run command `%s\'\n", command);
   system(command);
   
 }
@@ -313,6 +312,9 @@ static void output_handle_geometry(void *data,
 				   int32_t transform){
   //status *s = data;
   // TO BE IMPLEMENTED
+  print_log(LOG_DEBUG,
+	    "Found output. Make: %s, model: %s, geometry: %dx%d+%d+%d\n",
+	    make, model, physical_width, physical_height, x, y);
   }
 
 
@@ -327,7 +329,7 @@ void output_handle_mode(void *data,
   status *s = data;
   s->width = width;
   s->height = height;
-  printf("%d %d\n", width, height);
+  print_log(LOG_DEBUG, "Output size: %dx%d\n", width, height);
 }
   
 void output_handle_done(void *data,
@@ -362,24 +364,24 @@ static void handle_global(void *data, struct wl_registry *registry,
 		uint32_t name, const char *interface, uint32_t version) {
   status *state = data;
   if (strcmp(interface, wl_compositor_interface.name) == 0) {
-    fprintf(stderr, "We have a compositor!\n");
+    print_log(LOG_DEBUG, "We have a compositor!\n");
     state->compositor = wl_registry_bind(registry, name,
 					 &wl_compositor_interface, 4);
   } else if (strcmp(interface, wl_shm_interface.name) == 0) {
     state->shm = wl_registry_bind(registry, name,
 				  &wl_shm_interface, 1);
-  } else if (strcmp(interface, "wl_output") == 0) {
-    fprintf(stderr, "We have outputs!\n");
+  } else if (strcmp(interface, wl_output_interface.name) == 0) {
+    print_log(LOG_DEBUG, "We have outputs!\n");
     state->output = wl_registry_bind(registry, name,
 				     &wl_output_interface, 1);
     wl_output_add_listener(state->output, &output_listener, state);
   } else if (strcmp(interface, wl_seat_interface.name) == 0) {
-    fprintf(stderr, "We have a seat!\n");
+    print_log(LOG_DEBUG, "We have a seat!\n");
     state->seat = wl_registry_bind(registry, name,
 			    &wl_seat_interface, 4);
     wl_seat_add_listener(state->seat, &seat_listener, state);
   } else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
-    fprintf(stderr, "We have layer_shell!\n");
+    print_log(LOG_DEBUG, "We have layer_shell!\n");
     state->layer_shell = wl_registry_bind(registry, name,
 					  &zwlr_layer_shell_v1_interface, version < 4 ? version : 4);
   } /*else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
@@ -407,15 +409,15 @@ int init_status(status *s){
   wl_display_roundtrip(s->display);
 
   if (s->compositor == NULL) {
-    fprintf(stderr, "wl_compositor not available\n");
+    print_log(LOG_ERROR, "wl_compositor not available\n");
     return 1;
   }
   if (s->shm == NULL) {
-    fprintf(stderr, "wl_shm not available\n");
+    print_log(LOG_ERROR, "wl_shm not available\n");
     return 1;
   }
   if (s->layer_shell == NULL) {
-    fprintf(stderr, "layer_shell not available\n");
+    print_log(LOG_ERROR, "layer_shell not available\n");
     return 1;
   }
 
@@ -433,7 +435,7 @@ int init_status(status *s){
 	  
   for(int i=0; i<4; ++i){
     if(allocate_edge(s, (s->e)+i, anchor[i]) < 0){
-      fprintf(stderr, "Fail to allocate edges\n");
+      print_log(LOG_ERROR, "Fail to allocate edges\n");
       return 1;
     }
     
@@ -447,18 +449,28 @@ int init_status(status *s){
 
        
 int main(int argc, char **argv) {
-	wlr_log_init(WLR_DEBUG, NULL);
-	//	char *namespace = "wlroots";
+
+  options options = {
+    .log_level = LOG_DEBUG,
+  };
+
+	if(parse_options(argc, argv, &options) == -1){
+	  fprintf(stderr, "Error parsing options.\n");
+	  usage(argc, argv, EXIT_FAILURE);
+	}
+	log_init(options.log_level);
+
+	
 	status state;
 
 	state.display = wl_display_connect(NULL);
 	if (state.display == NULL) {
-		fprintf(stderr, "Failed to create display\n");
+		print_log(LOG_ERROR, "Failed to create display\n");
 		return 1;
 	}
 
 	if (init_status(&state) != 0) {
-		fprintf(stderr, "Failed to initilalize\n");
+		print_log(LOG_ERROR, "Failed to initilalize\n");
 		return 1;
 	}	  
 

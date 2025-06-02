@@ -4,7 +4,8 @@ src_c = files(
   'egl_common.c',
   'log.c',
   'layer-shell.c',
-  'util-time.c'
+  'util-time.c',
+  'options.c'
 )
 
 wayland_client = dependency('wayland-client')
