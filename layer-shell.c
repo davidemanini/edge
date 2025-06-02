@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -52,6 +53,7 @@ typedef struct {
 
   edge e[4];
   int current_edge;
+  bool color_edges;
 } status;
 
 
@@ -166,8 +168,16 @@ static int allocate_edge(status *state, edge *e, uint32_t anchor){
   e->frame_callback = wl_surface_frame(e->surface);
   wl_callback_add_listener(e->frame_callback, &frame_listener, e);
 
-  color_edge(e, 1, 1, 0.5, 0); 
+  if (state->color_edges){
+    color_edge(e, 1, 1, 0.5, 0); 
+  } else {
+    eglMakeCurrent(egl_display, e->egl_surface, e->egl_surface, egl_context);
+    glViewport(0, 0, e->width, e->height);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
 
+    eglSwapBuffers(egl_display, e->egl_surface);
+  }
 
   return 0;
 }
@@ -200,15 +210,17 @@ static void wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
     print_log(LOG_ERROR, "Cannot find the proper edge\n");
   }
   print_log(LOG_DEBUG, "Edge: %d\n", i);
-  
-  color_edge(&s->e[i], 1, 0, 1, 0); 
+
+  if(s->color_edges)
+    color_edge(&s->e[i], 1, 0, 1, 0); 
 	 // to implement
 }
 
 static void wl_pointer_leave(void *data, struct wl_pointer *wl_pointer,
 		uint32_t serial, struct wl_surface *surface) {
   status *s = data;
-  color_edge(s->e+s->current_edge, 1, 1, 0.5, 0); 
+  if (s->color_edges)
+    color_edge(s->e+s->current_edge, 1, 1, 0.5, 0); 
   s->current_edge = -1;
 }
 
@@ -402,9 +414,10 @@ static const struct wl_registry_listener registry_listener = {
 };
 
 
-int init_status(status *s){
+int init_status(status *s, options opt){
   s->current_edge = -1;
   s->registry = wl_display_get_registry(s->display);
+  s-> color_edges = opt.color_edges;
   wl_registry_add_listener(s->registry, &registry_listener, s);
   wl_display_roundtrip(s->display);
 
@@ -452,6 +465,7 @@ int main(int argc, char **argv) {
 
   options options = {
     .log_level = LOG_DEBUG,
+    .color_edges = false,
   };
 
 	if(parse_options(argc, argv, &options) == -1){
@@ -469,7 +483,7 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 
-	if (init_status(&state) != 0) {
+	if (init_status(&state, options) != 0) {
 		print_log(LOG_ERROR, "Failed to initilalize\n");
 		return 1;
 	}	  

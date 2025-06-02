@@ -3,13 +3,14 @@
 #ifndef OPTIONS_H
 #define OPTIONS_H
 
+#include <stdbool.h>
 
 #include "log.h"
 
 
 typedef struct{
   enum log_level log_level;
-
+  bool color_edges;
 }options;
 
 
