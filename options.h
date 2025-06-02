@@ -11,6 +11,11 @@
 typedef struct{
   enum log_level log_level;
   bool color_edges;
+  enum {
+    EDGE_HORIZONTAL = 0,
+    EDGE_VERTICAL =1,
+  } edge_orientation;
+  bool reverse;
 }options;
 
 

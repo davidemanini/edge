@@ -22,6 +22,15 @@
 #include "options.h"
 
 
+
+#define LAYER_SHELL_HORIZONTAL (ZWLR_LAYER_SHELL_V1_LAYER_TOP | ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)
+#define LAYER_SHELL_VERTICAL (ZWLR_LAYER_SHELL_V1_LAYER_LEFT | ZWLR_LAYER_SHELL_V1_LAYER_RIGHT)
+
+#define LAYER_SHELL_TOPLEFT (ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT)
+#define LAYER_SHELL_BOTTOMRIGHT (ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT)
+
+
+
 typedef struct {
   struct zwlr_layer_surface_v1 *layer_surface;
 
@@ -43,16 +52,17 @@ typedef struct {
   struct wl_pointer *pointer;
   struct wl_registry *registry;
   struct zwlr_layer_shell_v1 *layer_shell;
-  //  struct wl_keyboard *keyboard;
-  //  struct xdg_wm_base *xdg_wm_base;
   char *namespace;
 
   struct wl_output *output;
 
   uint32_t width, height;
 
-  edge e[4];
+  edge *e;
+  uint32_t edge_len, edge_allocated_slots;
   int current_edge;
+  int double_hit;
+  bool reverse;
   bool color_edges;
 } status;
 
@@ -118,7 +128,7 @@ static int color_edge(edge *e, float alpha, float r, float g, float b){
 }
 
 
-static int allocate_edge(status *state, edge *e, uint32_t anchor){
+static int initialize_edge(status *state, edge *e, uint32_t anchor){
   e->state = state;
   e->layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
   e->surface = wl_compositor_create_surface(state->compositor);
@@ -134,8 +144,7 @@ static int allocate_edge(status *state, edge *e, uint32_t anchor){
   e->anchor = anchor;
   print_log(LOG_DEBUG, "%d %d\n", state->width, state->height);
   
-  if(anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP ||
-     anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM){
+  if((anchor & LAYER_SHELL_HORIZONTAL)){
     e->width = state->width - 2;
     e->height = 1;
   } else {
@@ -200,20 +209,18 @@ static void wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
 		wl_fixed_t surface_x, wl_fixed_t surface_y) {
   status *s = data;
   int i;
-  for(i=0; i<4; ++i){
+  for(i=0; i<s->edge_len; ++i){
     if(s->e[i].surface == surface){
       s->current_edge = i;
       break;
     }
-  }
-  if( i == 5 ){
-    print_log(LOG_ERROR, "Cannot find the proper edge\n");
   }
   print_log(LOG_DEBUG, "Edge: %d\n", i);
 
   if(s->color_edges)
     color_edge(&s->e[i], 1, 0, 1, 0); 
 	 // to implement
+  s->double_hit = 0;
 }
 
 static void wl_pointer_leave(void *data, struct wl_pointer *wl_pointer,
@@ -222,6 +229,7 @@ static void wl_pointer_leave(void *data, struct wl_pointer *wl_pointer,
   if (s->color_edges)
     color_edge(s->e+s->current_edge, 1, 1, 0.5, 0); 
   s->current_edge = -1;
+  s->double_hit = -1;
 }
 
 static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
@@ -229,25 +237,50 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
   status *s = data;
   int x,y;
 
-  char *direction;
+  char *directions[] = {"prev", "next"};
+  int dir;
   edge *e=s->e+s->current_edge;
   char command[256];
-  y = wl_fixed_to_int(surface_y);
-  if (e->anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) {
-    x = s->width - 2;
-    direction = "prev";
-  } else if (e->anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) {
-    x = 2;
-    direction = "next";
-  } else {
+
+
+  if (s->double_hit > 0) {
+    print_log(LOG_DEBUG, "We have already hit this edge %d times\n", s->double_hit);
+    s->double_hit++;
     return;
   }
+  if (s->double_hit == -1) {
+    print_log(LOG_ERROR, "Received a motion event, but the pointer never entered\n");
+    return;
+  }
+
+  x = wl_fixed_to_int(surface_x);
+  y = wl_fixed_to_int(surface_y);
+
+  switch (e->anchor) {
+  case ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP:
+    y = s->height - 2;
+    dir = 0;
+    break;
+  case ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM:
+    y = 2;
+    dir = 1;
+    break;
+  case ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT:
+    x = s->width - 2;
+    dir = 0;
+    break;
+  case ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT:
+    x = 2;
+    dir = 1;
+    break;
+  }
+  dir^=s->reverse;
   sprintf(command, "swaymsg \"workspace %s; seat - cursor set %d %d\"",
-	  direction, x, y);
+	  directions[dir], x, y);
 
   print_log(LOG_DEBUG, "Run command `%s\'\n", command);
   system(command);
-  
+  s->double_hit++;
 }
 
 static void wl_pointer_button(void *data, struct wl_pointer *wl_pointer,
@@ -417,7 +450,8 @@ static const struct wl_registry_listener registry_listener = {
 int init_status(status *s, options opt){
   s->current_edge = -1;
   s->registry = wl_display_get_registry(s->display);
-  s-> color_edges = opt.color_edges;
+  s->color_edges = opt.color_edges;
+  s->reverse = opt.reverse;
   wl_registry_add_listener(s->registry, &registry_listener, s);
   wl_display_roundtrip(s->display);
 
@@ -440,19 +474,32 @@ int init_status(status *s, options opt){
 
   egl_init(s->display);
 
-  uint32_t anchor[]={ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP,
-		     ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT,
-		     ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
-		     ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT
-  };
-	  
-  for(int i=0; i<4; ++i){
-    if(allocate_edge(s, (s->e)+i, anchor[i]) < 0){
+
+  s->edge_allocated_slots = 16;
+  s->e = malloc(sizeof(edge) * s->edge_allocated_slots);
+
+  if (opt.edge_orientation == EDGE_HORIZONTAL){
+    if(initialize_edge(s, s->e, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) < 0){
       print_log(LOG_ERROR, "Fail to allocate edges\n");
       return 1;
     }
-    
+    if(initialize_edge(s, s->e+1, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) < 0){
+      print_log(LOG_ERROR, "Fail to allocate edges\n");
+      return 1;
+    }
+
+  } else {
+    if(initialize_edge(s, s->e, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) < 0){
+      print_log(LOG_ERROR, "Fail to allocate edges\n");
+      return 1;
+    }
+    if(initialize_edge(s, s->e+1, ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) < 0){
+      print_log(LOG_ERROR, "Fail to allocate edges\n");
+      return 1;
+    }
   }
+
+  s->edge_len = 2;
 	
   return 0;
 
@@ -462,10 +509,11 @@ int init_status(status *s, options opt){
 
        
 int main(int argc, char **argv) {
-
   options options = {
     .log_level = LOG_DEBUG,
     .color_edges = false,
+    .edge_orientation = EDGE_HORIZONTAL,
+    .reverse = false,
   };
 
 	if(parse_options(argc, argv, &options) == -1){
