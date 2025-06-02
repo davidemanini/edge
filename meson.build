@@ -3,7 +3,7 @@ project('layer-shell', 'c')
 src_c = files(
   'egl_common.c',
   'log.c',
-  'layer-shell.c',
+  'main.c',
   'util-time.c',
   'options.c'
 )
@@ -87,6 +87,6 @@ dep += dependency('glesv1_cm')
 
 
 
-executable('layer-shell', src_c,
+executable('edge', src_c,
 	   dependencies : dep
 	   )
