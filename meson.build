@@ -5,7 +5,8 @@ src_c = files(
   'log.c',
   'main.c',
   'util-time.c',
-  'options.c'
+  'options.c',
+  'ipc-client.c',
 )
 
 wayland_client = dependency('wayland-client')

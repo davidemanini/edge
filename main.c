@@ -20,7 +20,7 @@
 #include "egl_common.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "options.h"
-
+#include "ipc-client.h"
 
 
 #define LAYER_SHELL_HORIZONTAL (ZWLR_LAYER_SHELL_V1_LAYER_TOP | ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)
@@ -64,6 +64,8 @@ typedef struct {
   int double_hit;
   bool reverse;
   bool color_edges;
+
+  int sway_ipc_fd;
 } status;
 
 
@@ -241,6 +243,8 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
   int dir;
   edge *e=s->e+s->current_edge;
   char command[256];
+  uint32_t len;
+  char *reply;
 
 
   if (s->double_hit > 0) {
@@ -275,11 +279,18 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
     break;
   }
   dir^=s->reverse;
-  sprintf(command, "swaymsg \"workspace %s; seat - cursor set %d %d\"",
+  sprintf(command, "workspace %s; seat - cursor set %d %d",
 	  directions[dir], x, y);
 
   print_log(LOG_DEBUG, "Run command `%s\'\n", command);
-  system(command);
+
+  len = strlen(command);
+  reply = ipc_single_command(s->sway_ipc_fd, IPC_COMMAND,
+			     command, &len);
+  print_log(LOG_DEBUG, "Command reply `%s\'\n", reply);
+
+  free(reply);
+  
   s->double_hit++;
 }
 
@@ -448,6 +459,18 @@ static const struct wl_registry_listener registry_listener = {
 
 
 int init_status(status *s, options opt){
+
+  char *socket_path = get_socketpath();
+
+  s->sway_ipc_fd = ipc_open_socket(socket_path);
+
+  free(socket_path);
+  if (s->sway_ipc_fd < 0) {
+    print_log(LOG_ERROR, "Cannot open Sway IPC\n");
+    return -1;
+  }
+  
+  
   s->current_edge = -1;
   s->registry = wl_display_get_registry(s->display);
   s->color_edges = opt.color_edges;
