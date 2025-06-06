@@ -452,6 +452,9 @@ int init_status(status *s, options opt){
   s->registry = wl_display_get_registry(s->display);
   s->color_edges = opt.color_edges;
   s->reverse = opt.reverse;
+  s->layer_shell = NULL;
+  s->compositor = NULL;
+  s->shm = NULL;
   wl_registry_add_listener(s->registry, &registry_listener, s);
   wl_display_roundtrip(s->display);
 
@@ -532,7 +535,7 @@ int main(int argc, char **argv) {
 	}
 
 	if (init_status(&state, options) != 0) {
-		print_log(LOG_ERROR, "Failed to initilalize\n");
+		print_log(LOG_ERROR, "Failed to initialize\n");
 		return 1;
 	}	  
 
