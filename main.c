@@ -19,6 +19,7 @@
 #include "log.h"
 #include "egl_common.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "options.h"
 #include "ipc-client.h"
 
@@ -66,6 +67,9 @@ typedef struct {
   bool color_edges;
 
   int sway_ipc_fd;
+
+  struct zwlr_virtual_pointer_manager_v1 *virtual_pointer_manager;
+  struct zwlr_virtual_pointer_v1 *virtual_pointer;
 } status;
 
 
@@ -279,12 +283,16 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
     break;
   }
   dir^=s->reverse;
-  sprintf(command, "workspace %s; seat - cursor set %d %d",
-	  directions[dir], x, y);
+
+  zwlr_virtual_pointer_v1_motion_absolute(s->virtual_pointer, 0, x, y, s->width, s->height);
+
+  wl_display_roundtrip(s->display);
+
+  sprintf(command, "workspace %s", directions[dir]);
+  len = strlen(command);
 
   print_log(LOG_DEBUG, "Run command `%s\'\n", command);
 
-  len = strlen(command);
   reply = ipc_single_command(s->sway_ipc_fd, IPC_COMMAND,
 			     command, &len);
   print_log(LOG_DEBUG, "Command reply `%s\'\n", reply);
@@ -421,29 +429,37 @@ static void handle_global(void *data, struct wl_registry *registry,
   status *state = data;
   if (strcmp(interface, wl_compositor_interface.name) == 0) {
     print_log(LOG_DEBUG, "We have a compositor!\n");
-    state->compositor = wl_registry_bind(registry, name,
-					 &wl_compositor_interface, 4);
-  } else if (strcmp(interface, wl_shm_interface.name) == 0) {
-    state->shm = wl_registry_bind(registry, name,
-				  &wl_shm_interface, 1);
-  } else if (strcmp(interface, wl_output_interface.name) == 0) {
+    state->compositor
+      = wl_registry_bind(registry, name, &wl_compositor_interface, 4);
+  }
+  else if (strcmp(interface, wl_shm_interface.name) == 0) {
+    state->shm
+      = wl_registry_bind(registry, name, &wl_shm_interface, 1);
+  }
+  else if (strcmp(interface, wl_output_interface.name) == 0) {
     print_log(LOG_DEBUG, "We have outputs!\n");
-    state->output = wl_registry_bind(registry, name,
-				     &wl_output_interface, 1);
+    state->output
+      = wl_registry_bind(registry, name, &wl_output_interface, 1);
+
     wl_output_add_listener(state->output, &output_listener, state);
-  } else if (strcmp(interface, wl_seat_interface.name) == 0) {
+  }
+  else if (strcmp(interface, wl_seat_interface.name) == 0) {
     print_log(LOG_DEBUG, "We have a seat!\n");
-    state->seat = wl_registry_bind(registry, name,
-			    &wl_seat_interface, 4);
+    state->seat
+      = wl_registry_bind(registry, name, &wl_seat_interface, 4);
+
     wl_seat_add_listener(state->seat, &seat_listener, state);
-  } else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
+  }
+  else if (strcmp(interface, zwlr_virtual_pointer_manager_v1_interface.name) == 0) {
+    print_log(LOG_DEBUG, "We have Virtual Pointer!\n");
+    state->virtual_pointer_manager
+      = wl_registry_bind(registry, name, &zwlr_virtual_pointer_manager_v1_interface, 1);
+  }
+  else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
     print_log(LOG_DEBUG, "We have layer_shell!\n");
     state->layer_shell = wl_registry_bind(registry, name,
 					  &zwlr_layer_shell_v1_interface, version < 4 ? version : 4);
-  } /*else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
-    xdg_wm_base = wl_registry_bind(
-				   registry, name, &xdg_wm_base_interface, 1);
-				   }*/
+  }
 }
 
 
@@ -478,6 +494,7 @@ int init_status(status *s, options opt){
   s->layer_shell = NULL;
   s->compositor = NULL;
   s->shm = NULL;
+  s->virtual_pointer_manager = NULL;
   wl_registry_add_listener(s->registry, &registry_listener, s);
   wl_display_roundtrip(s->display);
 
@@ -493,10 +510,15 @@ int init_status(status *s, options opt){
     print_log(LOG_ERROR, "layer_shell not available\n");
     return 1;
   }
+  if (s->virtual_pointer_manager == NULL) {
+    print_log(LOG_ERROR, "virtual_pointer not available\n");
+    return 1;
+  }
 
   // To retrive output information
   wl_display_roundtrip(s->display);
 
+  s->virtual_pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(s->virtual_pointer_manager, NULL);
 
   egl_init(s->display);
 

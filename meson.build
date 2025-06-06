@@ -28,6 +28,7 @@ wayland_scanner_client = generator(
 client_protocols = [
     ['wlr-layer-shell-unstable-v1.xml'],
     ['xdg-shell.xml'],
+    ['wlr-virtual-pointer-unstable-v1.xml'],
 ]
 
 client_protos_src = []
