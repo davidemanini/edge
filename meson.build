@@ -3,6 +3,7 @@ project('layer-shell', 'c')
 src_c = files(
   'egl_common.c',
   'log.c',
+  'list.c',
   'main.c',
   'util-time.c',
   'options.c',
@@ -29,6 +30,7 @@ client_protocols = [
     ['wlr-layer-shell-unstable-v1.xml'],
     ['xdg-shell.xml'],
     ['wlr-virtual-pointer-unstable-v1.xml'],
+    ['xdg-output-unstable-v1.xml'],
 ]
 
 client_protos_src = []

@@ -17,9 +17,11 @@
 #include <wayland-egl.h>
 #include <wayland-util.h>
 #include "log.h"
+#include "list.h"
 #include "egl_common.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 #include "options.h"
 #include "ipc-client.h"
 
@@ -30,6 +32,11 @@
 #define LAYER_SHELL_TOPLEFT (ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT)
 #define LAYER_SHELL_BOTTOMRIGHT (ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT)
 
+
+typedef struct {
+  int x, y;
+  int width, height;
+} rect;
 
 
 typedef struct {
@@ -42,8 +49,50 @@ typedef struct {
   uint32_t layer;
   uint32_t anchor;
   uint32_t width, height;
+
+  bool initialized;
+
   void *state;
+  void *monitor;
 } edge;
+
+
+typedef struct {
+  uint32_t width, height;
+} output_info;
+
+void output_info_free(output_info *i) {
+
+}
+
+
+typedef struct {
+  uint32_t registry_name;
+  struct wl_output *output;
+  struct zxdg_output_v1 *xdg_output;
+  struct zwlr_virtual_pointer_v1 *virtual_pointer;
+
+
+  rect logical;
+  rect logical_new;
+  bool update_logical_size;
+  bool update_logical_position;
+  int initialized_logical;
+
+  edge *e1;
+  edge *e2;
+
+  int monitor_disconnected;
+  int new_monitor;
+
+  bool update_any_event;
+  bool done_event;
+
+  bool initialized;
+
+  void *state;
+} monitor;
+
 
 typedef struct {
   struct wl_display *display;
@@ -55,13 +104,17 @@ typedef struct {
   struct zwlr_layer_shell_v1 *layer_shell;
   char *namespace;
 
-  struct wl_output *output;
+  
+  list *e_begin;
+  list *e_end;
+  edge *current_edge;
 
-  uint32_t width, height;
+  list *m_begin;
+  list *m_end;
+  monitor *current_monitor;
 
-  edge *e;
-  uint32_t edge_len, edge_allocated_slots;
-  int current_edge;
+  int update_event;
+  
   int double_hit;
   bool reverse;
   bool color_edges;
@@ -69,35 +122,30 @@ typedef struct {
   int sway_ipc_fd;
 
   struct zwlr_virtual_pointer_manager_v1 *virtual_pointer_manager;
-  struct zwlr_virtual_pointer_v1 *virtual_pointer;
+  struct zxdg_output_manager_v1 *output_manager;
+
+  int edge_orientation;
 } status;
 
 
 static void layer_surface_configure(void *data,
 		struct zwlr_layer_surface_v1 *surface,
 		uint32_t serial, uint32_t w, uint32_t h) {
-  // TO BE IMPLEMENTED
   edge *e = data;
-  
-  e->width = w;
-  e->height = h;
-  if (e->egl_window) {
-  //    wl_egl_window_resize(e->egl_window, w, h, 0, 0);
-  }
-  zwlr_layer_surface_v1_ack_configure(e->layer_surface, serial);
 
-  
+  // What to do otherwise?
+  assert(e->width == w);
+  assert(e->height== h);
+  //  if (e->egl_window) {
+  //    wl_egl_window_resize(e->egl_window, w, h, 0, 0);
+  //}
+  zwlr_layer_surface_v1_ack_configure(e->layer_surface, serial);
 }
 
 static void layer_surface_closed(void *data,
 		struct zwlr_layer_surface_v1 *surface) {
   // TO BE IMPLEMENTED
-  /*	eglDestroySurface(egl_display, egl_surface);
-	wl_egl_window_destroy(egl_window);
-	zwlr_layer_surface_v1_destroy(surface);
-	wl_surface_destroy(wl_surface);
-	run_display = false;
-  */
+  printf("surface_destroy\n");
 }
 
 struct zwlr_layer_surface_v1_listener layer_surface_listener = {
@@ -105,6 +153,7 @@ struct zwlr_layer_surface_v1_listener layer_surface_listener = {
 	.closed = layer_surface_closed,
 };
 
+static void destroy_monitor(monitor *m);
 
 
 
@@ -134,8 +183,10 @@ static int color_edge(edge *e, float alpha, float r, float g, float b){
 }
 
 
-static int initialize_edge(status *state, edge *e, uint32_t anchor){
+static int init_edge(status *state, monitor *m, edge *e, uint32_t anchor){
+  assert(!e->initialized);
   e->state = state;
+  e->monitor = m;
   e->layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
   e->surface = wl_compositor_create_surface(state->compositor);
   assert(e->surface);
@@ -143,48 +194,46 @@ static int initialize_edge(status *state, edge *e, uint32_t anchor){
   char *namespace = "wlroots";
   e->layer_surface =
     zwlr_layer_shell_v1_get_layer_surface(state->layer_shell,
-					  e->surface, state->output,
-					  e->layer, namespace);
+                                         e->surface, m->output,
+                                         e->layer, namespace);
   assert(e->layer_surface);
 
   e->anchor = anchor;
-  print_log(LOG_DEBUG, "%d %d\n", state->width, state->height);
-  
+  print_log(LOG_DEBUG, "inside init_edge %d %d, e=%d\n", m->logical.width, m->logical.height, e);
+
   if((anchor & LAYER_SHELL_HORIZONTAL)){
-    e->width = state->width - 2;
+    e->width = m->logical.width - 2;
     e->height = 1;
   } else {
     e->width = 1;
-    e->height = state->height - 2;
+    e->height = m->logical.height - 2;
   }
   zwlr_layer_surface_v1_set_size(e->layer_surface, e->width, e->height);
   zwlr_layer_surface_v1_set_anchor(e->layer_surface, e->anchor);
-  
+
 
   zwlr_layer_surface_v1_set_exclusive_zone(e->layer_surface, -1);
   //  zwlr_layer_surface_v1_set_margin(e->layer_surface, 0, 0, 0, 0);
 
   zwlr_layer_surface_v1_set_keyboard_interactivity(e->layer_surface, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
-  
+
   zwlr_layer_surface_v1_add_listener(e->layer_surface,
-				     &layer_surface_listener, e);
+                                     &layer_surface_listener, e);
   wl_surface_commit(e->surface);
-  
+
   wl_display_roundtrip(state->display);
 
   e->egl_window = wl_egl_window_create(e->surface, e->width, e->height);
   assert(e->egl_window);
   e->egl_surface = eglCreatePlatformWindowSurfaceEXT(
-		egl_display, egl_config, e->egl_window, NULL);
-  assert(e->egl_surface != EGL_NO_SURFACE);
+              egl_display, egl_config, e->egl_window, NULL);
 
-  wl_display_roundtrip(state->display);
-
+  //wl_display_roundtrip(state->display);
   e->frame_callback = wl_surface_frame(e->surface);
   wl_callback_add_listener(e->frame_callback, &frame_listener, e);
 
   if (state->color_edges){
-    color_edge(e, 1, 1, 0.5, 0); 
+    color_edge(e, 1, 1, 0.5, 0);
   } else {
     eglMakeCurrent(egl_display, e->egl_surface, e->egl_surface, egl_context);
     glViewport(0, 0, e->width, e->height);
@@ -194,8 +243,63 @@ static int initialize_edge(status *state, edge *e, uint32_t anchor){
     eglSwapBuffers(egl_display, e->egl_surface);
   }
 
+  e->initialized = true;
   return 0;
 }
+
+
+void destroy_edge(edge *e) {
+  assert(e);
+  assert(e->initialized);
+  e->initialized = false;
+  status *s = e->state;
+  //  wl_callback_destroy(e->frame_callback);
+  eglDestroySurface(egl_display, e->egl_surface);
+  wl_egl_window_destroy(e->egl_window);
+  zwlr_layer_surface_v1_destroy(e->layer_surface);
+  wl_surface_destroy(e->surface);
+
+  list_delete_object(&s->e_begin, &s->e_end, e);
+
+  monitor *m = e->monitor;
+  if (m->initialized) {
+    destroy_monitor(m);
+  }
+
+}
+
+
+static void zxdg_output_logical_position(void *data, struct zxdg_output_v1 *zxdg_output_v1, int32_t x, int32_t y) {  }
+
+static void zxdg_output_logical_size(void *data, struct zxdg_output_v1 *zxdg_output_v1, int32_t width, int32_t height) {
+  monitor *m = data;
+  if(!m->initialized_logical){
+    m->update_logical_size = true;
+    m->initialized_logical = true;
+    m->logical.width = width;
+    m->logical.height = height;
+    return;
+  }
+  m->logical_new.width = width;
+  m->logical_new.height = height;
+  if (m->logical.width != width || m->logical.height) {
+    m->update_logical_size = true;
+  }
+}
+
+static void zxdg_output_name(void *data, struct zxdg_output_v1 *zxdg_output_v1, const char *name) {  }
+
+static void zxdg_output_description(void *data, struct zxdg_output_v1 *zxdg_output_v1, const char *description) {  }
+
+static void zxdg_output_done(void *data, struct zxdg_output_v1 *zxdg_output_v1) {  }
+
+const struct zxdg_output_v1_listener xdg_output_listener = {
+  .logical_position = zxdg_output_logical_position,
+  .logical_size = zxdg_output_logical_size,
+  .name = zxdg_output_name,
+  .description = zxdg_output_description,
+  .done = zxdg_output_done,
+};
 
 
 
@@ -214,17 +318,19 @@ static void wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
 		uint32_t serial, struct wl_surface *surface,
 		wl_fixed_t surface_x, wl_fixed_t surface_y) {
   status *s = data;
-  int i;
-  for(i=0; i<s->edge_len; ++i){
-    if(s->e[i].surface == surface){
-      s->current_edge = i;
+  edge *e;
+  list *l;
+  for (l = s->e_begin; l != NULL; l = l->n) {
+    e = l->v;
+    if(e->surface == surface){
+      s->current_edge = e;
       break;
     }
   }
-  print_log(LOG_DEBUG, "Edge: %d\n", i);
+  assert(l != NULL);
 
   if(s->color_edges)
-    color_edge(&s->e[i], 1, 0, 1, 0); 
+    color_edge(e, 1, 0, 1, 0); 
 	 // to implement
   s->double_hit = 0;
 }
@@ -233,8 +339,8 @@ static void wl_pointer_leave(void *data, struct wl_pointer *wl_pointer,
 		uint32_t serial, struct wl_surface *surface) {
   status *s = data;
   if (s->color_edges)
-    color_edge(s->e+s->current_edge, 1, 1, 0.5, 0); 
-  s->current_edge = -1;
+    color_edge(s->current_edge, 1, 1, 0.5, 0); 
+  s->current_edge = NULL;
   s->double_hit = -1;
 }
 
@@ -245,7 +351,8 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
 
   char *directions[] = {"prev", "next"};
   int dir;
-  edge *e=s->e+s->current_edge;
+  edge *e = s->current_edge;
+  monitor *m = e->monitor;
   char command[256];
   uint32_t len;
   char *reply;
@@ -266,7 +373,7 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
 
   switch (e->anchor) {
   case ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP:
-    y = s->height - 2;
+    y = m->logical.height - 2;
     dir = 0;
     break;
   case ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM:
@@ -274,7 +381,7 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
     dir = 1;
     break;
   case ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT:
-    x = s->width - 2;
+    x = m->logical.width - 2;
     dir = 0;
     break;
   case ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT:
@@ -284,11 +391,13 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
   }
   dir^=s->reverse;
 
-  zwlr_virtual_pointer_v1_motion_absolute(s->virtual_pointer, 0, x, y, s->width, s->height);
+  zwlr_virtual_pointer_v1_motion_absolute(m->virtual_pointer, 0,
+					  x, y,
+					  m->logical.width, m->logical.height);
 
   wl_display_roundtrip(s->display);
 
-  sprintf(command, "workspace %s", directions[dir]);
+  sprintf(command, "workspace %s_on_output", directions[dir]);
   len = strlen(command);
 
   print_log(LOG_DEBUG, "Run command `%s\'\n", command);
@@ -364,6 +473,9 @@ const struct wl_seat_listener seat_listener = {
 };
 
 
+
+
+
 static void output_handle_geometry(void *data,
 			 struct wl_output *wl_output,
 			 int32_t x,
@@ -374,8 +486,6 @@ static void output_handle_geometry(void *data,
 			 const char *make,
 			 const char *model,
 				   int32_t transform){
-  //status *s = data;
-  // TO BE IMPLEMENTED
   print_log(LOG_DEBUG,
 	    "Found output. Make: %s, model: %s, geometry: %dx%d+%d+%d\n",
 	    make, model, physical_width, physical_height, x, y);
@@ -389,15 +499,63 @@ void output_handle_mode(void *data,
 		     uint32_t flags,
 		     int32_t width,
 		     int32_t height,
-		       int32_t refresh){
-  status *s = data;
-  s->width = width;
-  s->height = height;
-  print_log(LOG_DEBUG, "Output size: %dx%d\n", width, height);
-}
+		       int32_t refresh){ }
   
 void output_handle_done(void *data,
-		       struct wl_output *wl_output){ }
+		       struct wl_output *wl_output){
+  monitor *m = data;
+  status *s = m->state;
+
+  // We wait until the compositior send xdg-output events
+
+  if(!m->initialized_logical) {
+    return;
+  }
+
+  if(m->new_monitor) { 
+    m->e1 = list_append(&s->e_begin, &s->e_end, sizeof(edge));
+    m->e2 = list_append(&s->e_begin, &s->e_end, sizeof(edge));
+    
+    if (s->edge_orientation == EDGE_HORIZONTAL){
+      if(init_edge(s, m, m->e1, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) < 0){
+	print_log(LOG_ERROR, "Fail to allocate edges\n");
+	return;
+      }
+      if(init_edge(s, m, m->e2, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) < 0){
+	print_log(LOG_ERROR, "Fail to allocate edges\n");
+	return;
+      }
+
+    } else {
+      if(init_edge(s, m, m->e1, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) < 0){
+	print_log(LOG_ERROR, "Fail to allocate edges\n");
+	return;
+      }
+      if(init_edge(s, m, m->e2, ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) < 0){
+	print_log(LOG_ERROR, "Fail to allocate edges\n");
+	return;
+      }
+    }
+    
+    m->new_monitor = false;
+  }
+  m->done_event = true;
+
+  /*
+    The core assumption is that each time an event is sent to SOME
+    output, then the compositor sends events to ALL outputs.
+    Therefore, we wait the last output to receive a done event.
+  */
+  /*
+  for (int i = 0; i<s->monitor_len; ++i) {
+    if ( ! s->m[i].done_event || ! s->m[i].initialized_logical ) {
+      return;
+    }
+  }
+  */
+  // Do things
+  
+}
 void output_handle_scale(void *data,
 			struct wl_output *wl_output,
 			int32_t factor){ }
@@ -423,7 +581,66 @@ const struct wl_output_listener output_listener = {
   .scale = output_handle_scale
 };
 
-        
+
+static void init_monitor(status *s, monitor *m, struct wl_registry *registry,
+			 uint32_t name, uint32_t version) {
+  m->state = s;
+  m->registry_name = name;
+  m->new_monitor = true;
+  m->monitor_disconnected = false;
+
+  m->initialized_logical = false;
+  m->e1 = NULL;
+  m->e2 = NULL;
+  m->update_logical_size = false;
+  m->update_logical_position = false;
+  m->update_any_event = true;
+  
+  m->output = wl_registry_bind(registry, name, &wl_output_interface, 4);
+  m->xdg_output = zxdg_output_manager_v1_get_xdg_output(s->output_manager, m->output);
+  wl_output_add_listener(m->output, &output_listener, m);
+  zxdg_output_v1_add_listener(m->xdg_output, &xdg_output_listener, m);
+  m->virtual_pointer
+    = zwlr_virtual_pointer_manager_v1_create_virtual_pointer_with_output(
+      s->virtual_pointer_manager, s->seat, m->output);
+
+  m->initialized = true;
+}
+
+
+static void destroy_monitor(monitor *m) {
+  assert(m);
+  assert(m->initialized);
+  m->initialized = false;
+
+  if (m->e1->initialized) {
+    destroy_edge(m->e1);
+  }
+  if (m->e2->initialized) {
+    destroy_edge(m->e2);
+  }
+
+  if (m->virtual_pointer) {
+    zwlr_virtual_pointer_v1_destroy(m->virtual_pointer);
+    m->virtual_pointer = NULL;
+  }
+
+  if (m->xdg_output) {
+    zxdg_output_v1_destroy(m->xdg_output);
+    m->xdg_output = NULL;
+  }
+
+  if (m->output) {
+    wl_output_destroy(m->output);
+    m->output = NULL;
+  }
+
+  status *s = m->state;
+  list_delete_object(&s->m_begin, &s->m_end, m);
+}
+
+
+
 static void handle_global(void *data, struct wl_registry *registry,
 		uint32_t name, const char *interface, uint32_t version) {
   status *state = data;
@@ -438,10 +655,9 @@ static void handle_global(void *data, struct wl_registry *registry,
   }
   else if (strcmp(interface, wl_output_interface.name) == 0) {
     print_log(LOG_DEBUG, "We have outputs!\n");
-    state->output
-      = wl_registry_bind(registry, name, &wl_output_interface, 1);
-
-    wl_output_add_listener(state->output, &output_listener, state);
+    monitor *m = list_append(&state->m_begin, &state->m_end, sizeof(monitor));
+    init_monitor(state, m, registry, name, version);
+    state->update_event = true;
   }
   else if (strcmp(interface, wl_seat_interface.name) == 0) {
     print_log(LOG_DEBUG, "We have a seat!\n");
@@ -453,19 +669,42 @@ static void handle_global(void *data, struct wl_registry *registry,
   else if (strcmp(interface, zwlr_virtual_pointer_manager_v1_interface.name) == 0) {
     print_log(LOG_DEBUG, "We have Virtual Pointer!\n");
     state->virtual_pointer_manager
-      = wl_registry_bind(registry, name, &zwlr_virtual_pointer_manager_v1_interface, 1);
+      = wl_registry_bind(registry, name, &zwlr_virtual_pointer_manager_v1_interface, 2);
   }
+  /*
+  else if (strcmp(interface, zwlr_output_manager_v1_interface.name) == 0) {
+    print_log(LOG_DEBUG, "We have XDG output!\n");
+    state->output_manager
+      = wl_registry_bind(registry, name, &zwlr_output_manager_v1_interface, 1);
+  }
+  */
   else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
     print_log(LOG_DEBUG, "We have layer_shell!\n");
     state->layer_shell = wl_registry_bind(registry, name,
 					  &zwlr_layer_shell_v1_interface, version < 4 ? version : 4);
   }
+  else if (strcmp(interface, zxdg_output_manager_v1_interface.name) == 0) {
+    state->output_manager
+      = wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, 3);
+  }
+
 }
 
 
 static void handle_global_remove(void *data, struct wl_registry *registry,
 		uint32_t name) {
-	// who cares
+  status *s = data;
+  monitor *m;
+  for (list *l = s->m_begin; l != NULL; l = l->n) {
+    m = l->v;
+    if (m->registry_name == name) {
+      m->monitor_disconnected = true;
+      m->update_any_event = true;
+      s->update_event = true;
+      destroy_monitor(m);
+      return;
+    }
+  }
 }
 
 static const struct wl_registry_listener registry_listener = {
@@ -487,14 +726,23 @@ int init_status(status *s, options opt){
   }
   
   
-  s->current_edge = -1;
+  s->current_edge = NULL;
   s->registry = wl_display_get_registry(s->display);
   s->color_edges = opt.color_edges;
   s->reverse = opt.reverse;
   s->layer_shell = NULL;
+  s->edge_orientation = opt.edge_orientation;
   s->compositor = NULL;
   s->shm = NULL;
   s->virtual_pointer_manager = NULL;
+
+  s->m_begin = NULL;
+  s->m_end = NULL;
+
+  s->e_begin = NULL;
+  s->e_end = NULL;
+
+  
   wl_registry_add_listener(s->registry, &registry_listener, s);
   wl_display_roundtrip(s->display);
 
@@ -515,39 +763,16 @@ int init_status(status *s, options opt){
     return 1;
   }
 
-  // To retrive output information
-  wl_display_roundtrip(s->display);
 
-  s->virtual_pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(s->virtual_pointer_manager, NULL);
+
+
 
   egl_init(s->display);
 
 
-  s->edge_allocated_slots = 16;
-  s->e = malloc(sizeof(edge) * s->edge_allocated_slots);
+  // To retrive output information
+  wl_display_roundtrip(s->display);
 
-  if (opt.edge_orientation == EDGE_HORIZONTAL){
-    if(initialize_edge(s, s->e, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) < 0){
-      print_log(LOG_ERROR, "Fail to allocate edges\n");
-      return 1;
-    }
-    if(initialize_edge(s, s->e+1, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) < 0){
-      print_log(LOG_ERROR, "Fail to allocate edges\n");
-      return 1;
-    }
-
-  } else {
-    if(initialize_edge(s, s->e, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) < 0){
-      print_log(LOG_ERROR, "Fail to allocate edges\n");
-      return 1;
-    }
-    if(initialize_edge(s, s->e+1, ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) < 0){
-      print_log(LOG_ERROR, "Fail to allocate edges\n");
-      return 1;
-    }
-  }
-
-  s->edge_len = 2;
 	
   return 0;
 
