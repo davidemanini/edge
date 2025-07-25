@@ -5,5 +5,8 @@ src_c = files(
   'options.c',
   'ipc-client.c',
   'shm_common.c',
+  'edge-scroll.c',
+  'edge.c',
+  'output.c',
 )
 
