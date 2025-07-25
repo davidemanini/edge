@@ -1,20 +1,10 @@
-#include <stdint.h>
-#include <wayland-client-core.h>
-#include <wayland-client-protocol.h>
-//#define _POSIX_C_SOURCE 200112L
-#include <linux/input-event-codes.h>
-#include <assert.h>
-#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdbool.h>
-#include <string.h>
-#include <time.h>
-#include <unistd.h>
+
 #include <wayland-client.h>
-#include <wayland-cursor.h>
-#include <wayland-egl.h>
-#include <wayland-util.h>
+#include <wayland-client-core.h>
+#include <wayland-client-protocol.h>
+
 #include "log.h"
 #include "list.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
@@ -52,15 +42,6 @@ typedef struct {
   void *state;
   void *monitor;
 } edge;
-
-
-typedef struct {
-  uint32_t width, height;
-} output_info;
-
-void output_info_free(output_info *i) {
-
-}
 
 
 typedef struct {
@@ -312,13 +293,6 @@ const struct zxdg_output_v1_listener xdg_output_listener = {
 
 
 
-
-
-//int edge_num(status *state, wl_surface *sur){
-//for(int i=0; i<4; ++i){
-//  if(state->e[i]->
-
-
 static void wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
 		uint32_t serial, struct wl_surface *surface,
 		wl_fixed_t surface_x, wl_fixed_t surface_y) {
@@ -415,33 +389,21 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
 }
 
 static void wl_pointer_button(void *data, struct wl_pointer *wl_pointer,
-		uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
-  // Who cares
-}
+		uint32_t serial, uint32_t time, uint32_t button, uint32_t state) { }
 
 static void wl_pointer_axis(void *data, struct wl_pointer *wl_pointer,
-		uint32_t time, uint32_t axis, wl_fixed_t value) {
-	// Who cares
-}
+		uint32_t time, uint32_t axis, wl_fixed_t value) { }
 
-static void wl_pointer_frame(void *data, struct wl_pointer *wl_pointer) {
-	// Who cares
-}
+static void wl_pointer_frame(void *data, struct wl_pointer *wl_pointer) { }
 
 static void wl_pointer_axis_source(void *data, struct wl_pointer *wl_pointer,
-		uint32_t axis_source) {
-	// Who cares
-}
+		uint32_t axis_source) { }
 
 static void wl_pointer_axis_stop(void *data, struct wl_pointer *wl_pointer,
-		uint32_t time, uint32_t axis) {
-	// Who cares
-}
+		uint32_t time, uint32_t axis) { }
 
 static void wl_pointer_axis_discrete(void *data, struct wl_pointer *wl_pointer,
-		uint32_t axis, int32_t discrete) {
-	// Who cares
-}
+		uint32_t axis, int32_t discrete) { }
 
 struct wl_pointer_listener pointer_listener = {
 	.enter = wl_pointer_enter,
@@ -543,21 +505,6 @@ void output_handle_done(void *data,
     m->new_monitor = false;
   }
   m->done_event = true;
-
-  /*
-    The core assumption is that each time an event is sent to SOME
-    output, then the compositor sends events to ALL outputs.
-    Therefore, we wait the last output to receive a done event.
-  */
-  /*
-  for (int i = 0; i<s->monitor_len; ++i) {
-    if ( ! s->m[i].done_event || ! s->m[i].initialized_logical ) {
-      return;
-    }
-  }
-  */
-  // Do things
-  
 }
 void output_handle_scale(void *data,
 			struct wl_output *wl_output,
@@ -678,13 +625,6 @@ static void handle_global(void *data, struct wl_registry *registry,
     state->virtual_pointer_manager
       = wl_registry_bind(registry, name, &zwlr_virtual_pointer_manager_v1_interface, 2);
   }
-  /*
-  else if (strcmp(interface, zwlr_output_manager_v1_interface.name) == 0) {
-    print_log(LOG_DEBUG, "We have XDG output!\n");
-    state->output_manager
-      = wl_registry_bind(registry, name, &zwlr_output_manager_v1_interface, 1);
-  }
-  */
   else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
     print_log(LOG_DEBUG, "We have layer_shell!\n");
     state->layer_shell = wl_registry_bind(registry, name,
