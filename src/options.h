@@ -7,16 +7,14 @@
 
 #include "log.h"
 
-
-typedef struct{
+typedef struct {
   enum log_level log_level;
   enum {
     EDGE_HORIZONTAL = 0,
-    EDGE_VERTICAL =1,
+    EDGE_VERTICAL = 1,
   } edge_orientation;
   bool reverse;
-}options;
-
+} options;
 
 int parse_options(int argc, char **argv, options *options);
 

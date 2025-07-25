@@ -16,7 +16,6 @@ void *list_append(list **begin, list **end, size_t size) {
   return new->v;
 }
 
-
 void list_delete(list **begin, list **end, list *item) {
   free(item->v);
   if (item->p != NULL) {
@@ -32,7 +31,6 @@ void list_delete(list **begin, list **end, list *item) {
   free(item);
 }
 
-
 int list_delete_object(list **begin, list **end, void *object) {
   for (list *i = *begin; i != NULL; i = i->n) {
     if (i->v == object) {
@@ -42,7 +40,6 @@ int list_delete_object(list **begin, list **end, void *object) {
   }
   return -1;
 }
-
 
 void *list_insert(list **begin, list **end, list *pos, size_t size) {
   if (*begin == NULL) {
@@ -64,4 +61,3 @@ void *list_insert(list **begin, list **end, list *pos, size_t size) {
 
   return new->v;
 }
-

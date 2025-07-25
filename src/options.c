@@ -1,31 +1,29 @@
 
-//#include <bits/getopt_core.h>
-#include <unistd.h>
+// #include <bits/getopt_core.h>
 #include <getopt.h>
-#include <stdlib.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 #include "options.h"
 
+int parse_options(int argc, char **argv, options *options) {
 
-
-int parse_options(int argc, char **argv, options *options){
-
-  char optstring[]="hl:cVHR";
-  char **arg=argv;
+  char optstring[] = "hl:cVHR";
+  char **arg = argv;
 
   int opt;
 
   while ((opt = getopt(argc, arg, optstring)) != -1) {
-    switch (opt){
+    switch (opt) {
     case 'l':
-      options->log_level=atoi(optarg);
+      options->log_level = atoi(optarg);
       break;
     case 'V':
-      options->edge_orientation=EDGE_VERTICAL;
+      options->edge_orientation = EDGE_VERTICAL;
       break;
     case 'H':
-      options->edge_orientation=EDGE_HORIZONTAL;
+      options->edge_orientation = EDGE_HORIZONTAL;
       break;
     case 'R':
       options->reverse = true;
@@ -39,7 +37,7 @@ int parse_options(int argc, char **argv, options *options){
   return 0;
 }
 
-void usage(int argc, char **argv, int retval){
+void usage(int argc, char **argv, int retval) {
   printf("Usage: %s [-h] [-V|-H] [-R] [-l LOG_LEVEL]\n", argv[0]);
   exit(retval);
 }

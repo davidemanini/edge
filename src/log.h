@@ -2,13 +2,11 @@
 #define LOG_H
 
 enum log_level {
-	LOG_SILENT = 0,
-	LOG_ERROR = 1,
-	LOG_INFO = 2,
-	LOG_DEBUG = 3,
+  LOG_SILENT = 0,
+  LOG_ERROR = 1,
+  LOG_INFO = 2,
+  LOG_DEBUG = 3,
 };
-
-
 
 int log_init(enum log_level l);
 
