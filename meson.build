@@ -6,9 +6,7 @@ subdir('src')
 subdir('protocols')
 dep = [client_protos]
 
-dep += dependency('wayland-egl')
-dep += dependency('egl')
-dep += dependency('glesv2')
+dep += dependency('wayland-client')
 
 
 

@@ -42,3 +42,26 @@ int list_delete_object(list **begin, list **end, void *object) {
   }
   return -1;
 }
+
+
+void *list_insert(list **begin, list **end, list *pos, size_t size) {
+  if (*begin == NULL) {
+    return list_append(begin, end, size);
+  }
+
+  struct list *new = malloc(sizeof(list));
+  new->v = malloc(size);
+
+  new->n = pos->n;
+  new->p = pos;
+
+  pos->n = new;
+  new->n->p = new;
+
+  if (*end == pos) {
+    *end = new;
+  }
+
+  return new->v;
+}
+

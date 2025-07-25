@@ -21,9 +21,6 @@ int parse_options(int argc, char **argv, options *options){
     case 'l':
       options->log_level=atoi(optarg);
       break;
-    case 'c':
-      options->color_edges = true;
-      break;
     case 'V':
       options->edge_orientation=EDGE_VERTICAL;
       break;
@@ -43,6 +40,6 @@ int parse_options(int argc, char **argv, options *options){
 }
 
 void usage(int argc, char **argv, int retval){
-  printf("Usage: %s [-h] [-c] [-V|-H] [-R] [-l LOG_LEVEL]\n", argv[0]);
+  printf("Usage: %s [-h] [-V|-H] [-R] [-l LOG_LEVEL]\n", argv[0]);
   exit(retval);
 }

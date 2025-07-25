@@ -4,7 +4,6 @@
 //#define _POSIX_C_SOURCE 200112L
 #include <linux/input-event-codes.h>
 #include <assert.h>
-#include <GLES2/gl2.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,13 +17,12 @@
 #include <wayland-util.h>
 #include "log.h"
 #include "list.h"
-#include "egl_common.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
 #include "options.h"
 #include "ipc-client.h"
-
+#include "shm_common.h"
 
 #define LAYER_SHELL_HORIZONTAL (ZWLR_LAYER_SHELL_V1_LAYER_TOP | ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)
 #define LAYER_SHELL_VERTICAL (ZWLR_LAYER_SHELL_V1_LAYER_LEFT | ZWLR_LAYER_SHELL_V1_LAYER_RIGHT)
@@ -43,8 +41,7 @@ typedef struct {
   struct zwlr_layer_surface_v1 *layer_surface;
 
   struct wl_surface *surface;
-  struct wl_egl_window *egl_window;
-  struct wlr_egl_surface *egl_surface;
+  struct wl_buffer *wl_b;
   struct wl_callback *frame_callback;
   uint32_t layer;
   uint32_t anchor;
@@ -91,6 +88,8 @@ typedef struct {
   bool initialized;
 
   void *state;
+
+  char *name;
 } monitor;
 
 
@@ -99,6 +98,7 @@ typedef struct {
   struct wl_compositor *compositor;
   struct wl_seat *seat;
   struct wl_shm *shm;
+  shm_manager shm_m;
   struct wl_pointer *pointer;
   struct wl_registry *registry;
   struct zwlr_layer_shell_v1 *layer_shell;
@@ -117,7 +117,6 @@ typedef struct {
   
   int double_hit;
   bool reverse;
-  bool color_edges;
 
   int sway_ipc_fd;
 
@@ -136,9 +135,6 @@ static void layer_surface_configure(void *data,
   // What to do otherwise?
   assert(e->width == w);
   assert(e->height== h);
-  //  if (e->egl_window) {
-  //    wl_egl_window_resize(e->egl_window, w, h, 0, 0);
-  //}
   zwlr_layer_surface_v1_ack_configure(e->layer_surface, serial);
 }
 
@@ -170,18 +166,27 @@ static struct wl_callback_listener frame_listener = {
 	.done = surface_frame_callback
 };
 
-
-static int color_edge(edge *e, float alpha, float r, float g, float b){
-  eglMakeCurrent(egl_display, e->egl_surface, e->egl_surface, egl_context);
-  glViewport(0, 0, e->width, e->height);
-  glClearColor(r, g, b, alpha);
-  glClear(GL_COLOR_BUFFER_BIT);
-
-  eglSwapBuffers(egl_display, e->egl_surface);
-  
-  return 0;
+static inline uint8_t f2i(float f) {
+  return (uint8_t) (f*255.);
 }
 
+
+
+
+static void
+wl_buffer_release(void *data, struct wl_buffer *wl_buffer)
+{
+  edge *e = data;
+  status *s = e->state;
+  destroy_wl_buffer(&s->shm_m, wl_buffer);
+  e->wl_b = NULL;
+  print_log(LOG_DEBUG, "Buffer released\n");
+
+}
+
+static const struct wl_buffer_listener wl_buffer_listener = {
+    .release = wl_buffer_release,
+};
 
 static int init_edge(status *state, monitor *m, edge *e, uint32_t anchor){
   assert(!e->initialized);
@@ -223,26 +228,19 @@ static int init_edge(status *state, monitor *m, edge *e, uint32_t anchor){
 
   wl_display_roundtrip(state->display);
 
-  e->egl_window = wl_egl_window_create(e->surface, e->width, e->height);
-  assert(e->egl_window);
-  e->egl_surface = eglCreatePlatformWindowSurfaceEXT(
-              egl_display, egl_config, e->egl_window, NULL);
+  e->wl_b = create_wl_buffer(&state->shm_m, e->width, e->height, WL_SHM_FORMAT_ARGB8888, NULL);
+  wl_buffer_add_listener(e->wl_b, &wl_buffer_listener, e);
+  //  wl_surface_attach(e->surface, e->wl_b, 0, 0);
 
   //wl_display_roundtrip(state->display);
   e->frame_callback = wl_surface_frame(e->surface);
   wl_callback_add_listener(e->frame_callback, &frame_listener, e);
 
-  if (state->color_edges){
-    color_edge(e, 1, 1, 0.5, 0);
-  } else {
-    eglMakeCurrent(egl_display, e->egl_surface, e->egl_surface, egl_context);
-    glViewport(0, 0, e->width, e->height);
-    glClearColor(0, 0, 0, 0);
-    glClear(GL_COLOR_BUFFER_BIT);
-
-    eglSwapBuffers(egl_display, e->egl_surface);
-  }
-
+  
+  wl_surface_attach(e->surface, e->wl_b, 0, 0);
+  wl_surface_damage_buffer(e->surface, 0, 0, UINT32_MAX, UINT32_MAX);
+  wl_surface_commit(e->surface);
+  
   e->initialized = true;
   return 0;
 }
@@ -254,8 +252,9 @@ void destroy_edge(edge *e) {
   e->initialized = false;
   status *s = e->state;
   //  wl_callback_destroy(e->frame_callback);
-  eglDestroySurface(egl_display, e->egl_surface);
-  wl_egl_window_destroy(e->egl_window);
+  if (e->wl_b != NULL) {
+    destroy_wl_buffer(&s->shm_m, e->wl_b);
+  }
   zwlr_layer_surface_v1_destroy(e->layer_surface);
   wl_surface_destroy(e->surface);
 
@@ -287,7 +286,13 @@ static void zxdg_output_logical_size(void *data, struct zxdg_output_v1 *zxdg_out
   }
 }
 
-static void zxdg_output_name(void *data, struct zxdg_output_v1 *zxdg_output_v1, const char *name) {  }
+static void zxdg_output_name(void *data, struct zxdg_output_v1 *zxdg_output_v1, const char *name) {
+  monitor *m = data;
+  if (!m->name) {
+    m->name = malloc(strlen(name) + 1);
+    strcpy(m->name, name);
+  }
+}
 
 static void zxdg_output_description(void *data, struct zxdg_output_v1 *zxdg_output_v1, const char *description) {  }
 
@@ -329,17 +334,15 @@ static void wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
   }
   assert(l != NULL);
 
-  if(s->color_edges)
-    color_edge(e, 1, 0, 1, 0); 
-	 // to implement
+  monitor *m = e->monitor;
+  print_log(LOG_DEBUG, "Hit edge %d on monitor %s\n", e, m->name);
+
   s->double_hit = 0;
 }
 
 static void wl_pointer_leave(void *data, struct wl_pointer *wl_pointer,
 		uint32_t serial, struct wl_surface *surface) {
   status *s = data;
-  if (s->color_edges)
-    color_edge(s->current_edge, 1, 1, 0.5, 0); 
   s->current_edge = NULL;
   s->double_hit = -1;
 }
@@ -586,6 +589,7 @@ static void init_monitor(status *s, monitor *m, struct wl_registry *registry,
 			 uint32_t name, uint32_t version) {
   m->state = s;
   m->registry_name = name;
+  m->name = NULL;
   m->new_monitor = true;
   m->monitor_disconnected = false;
 
@@ -635,6 +639,8 @@ static void destroy_monitor(monitor *m) {
     m->output = NULL;
   }
 
+  free(m->name);
+
   status *s = m->state;
   list_delete_object(&s->m_begin, &s->m_end, m);
 }
@@ -652,6 +658,7 @@ static void handle_global(void *data, struct wl_registry *registry,
   else if (strcmp(interface, wl_shm_interface.name) == 0) {
     state->shm
       = wl_registry_bind(registry, name, &wl_shm_interface, 1);
+    init_shm_manager(&state->shm_m, state->shm);
   }
   else if (strcmp(interface, wl_output_interface.name) == 0) {
     print_log(LOG_DEBUG, "We have outputs!\n");
@@ -728,12 +735,12 @@ int init_status(status *s, options opt){
   
   s->current_edge = NULL;
   s->registry = wl_display_get_registry(s->display);
-  s->color_edges = opt.color_edges;
   s->reverse = opt.reverse;
   s->layer_shell = NULL;
   s->edge_orientation = opt.edge_orientation;
   s->compositor = NULL;
   s->shm = NULL;
+  //  s->shm_m;
   s->virtual_pointer_manager = NULL;
 
   s->m_begin = NULL;
@@ -763,13 +770,6 @@ int init_status(status *s, options opt){
     return 1;
   }
 
-
-
-
-
-  egl_init(s->display);
-
-
   // To retrive output information
   wl_display_roundtrip(s->display);
 
@@ -784,7 +784,6 @@ int init_status(status *s, options opt){
 int main(int argc, char **argv) {
   options options = {
     .log_level = LOG_DEBUG,
-    .color_edges = false,
     .edge_orientation = EDGE_HORIZONTAL,
     .reverse = false,
   };
