@@ -6,25 +6,83 @@
 
 #include "log.h"
 
+static inline int min(int i1, int i2) { return i1 < i2 ? i1 : i2; }
+
+static inline int max(int i1, int i2) { return -min(-i1, -i2); }
+
+static inline rect rect_max(rect r1, rect r2) {
+  rect r3 = {
+      .x = min(r1.x, r2.x),
+      .y = min(r1.y, r2.y),
+  };
+  r3.width = max(r1.x + r1.width, r2.x + r3.width) - r3.x;
+  r3.height = max(r1.y + r1.height, r2.y + r3.height) - r3.x;
+
+  return r3;
+}
+
 static void zxdg_output_logical_position(void *data,
                                          struct zxdg_output_v1 *zxdg_output_v1,
-                                         int32_t x, int32_t y) {}
+                                         int32_t x, int32_t y) {
+
+  monitor *m = data;
+  status *s = m->state;
+
+  if (m->logical_is_valid) {
+    m->logical_is_valid = false;
+    m->logical_new.x = x;
+    m->logical_new.y = y;
+    m->update_logical_size = true;
+  } else if (m->update_logical_size) {
+    m->update_logical_size = false;
+    m->logical_is_valid = true;
+    m->logical.width = m->logical_new.width;
+    m->logical.height = m->logical_new.height;
+    m->logical.x = x;
+    m->logical.y = y;
+    s->geometry = m->logical;
+    for (list *i = s->m_begin; i != NULL; i = i->n) {
+      monitor *m2 = i->v;
+      if (m2->logical_is_valid) {
+        s->geometry = rect_max(s->geometry, m2->logical);
+      }
+    }
+  } else {
+    m->update_logical_position = true;
+    m->logical_new.x = x;
+    m->logical_new.y = y;
+  }
+}
 
 static void zxdg_output_logical_size(void *data,
                                      struct zxdg_output_v1 *zxdg_output_v1,
                                      int32_t width, int32_t height) {
   monitor *m = data;
-  if (!m->initialized_logical) {
+  status *s = m->state;
+
+  if (m->logical_is_valid) {
+    m->logical_is_valid = false;
+    m->logical_new.width = width;
+    m->logical_new.height = height;
     m->update_logical_size = true;
-    m->initialized_logical = true;
+  } else if (m->update_logical_position) {
+    m->update_logical_position = false;
+    m->logical_is_valid = true;
     m->logical.width = width;
     m->logical.height = height;
-    return;
-  }
-  m->logical_new.width = width;
-  m->logical_new.height = height;
-  if (m->logical.width != width || m->logical.height) {
-    m->update_logical_size = true;
+    m->logical.x = m->logical_new.x;
+    m->logical.y = m->logical_new.y;
+    s->geometry = m->logical;
+    for (list *i = s->m_begin; i != NULL; i = i->n) {
+      monitor *m2 = i->v;
+      if (m2->logical_is_valid) {
+        s->geometry = rect_max(s->geometry, m2->logical);
+      }
+    }
+  } else {
+    m->update_logical_position = true;
+    m->logical_new.width = width;
+    m->logical_new.height = height;
   }
 }
 
@@ -69,9 +127,9 @@ void output_handle_done(void *data, struct wl_output *wl_output) {
   monitor *m = data;
   status *s = m->state;
 
-  // We wait until the compositior send xdg-output events
-
-  if (!m->initialized_logical) {
+  // We assume that the logical geometry is valid
+  //  assert(m->logical_is_valid);
+  if (!m->logical_is_valid) {
     return;
   }
 
@@ -132,7 +190,7 @@ void init_monitor(status *s, monitor *m, struct wl_registry *registry,
   m->new_monitor = true;
   m->monitor_disconnected = false;
 
-  m->initialized_logical = false;
+  m->logical_is_valid = false;
   m->e1 = NULL;
   m->e2 = NULL;
   m->update_logical_size = false;
@@ -144,9 +202,6 @@ void init_monitor(status *s, monitor *m, struct wl_registry *registry,
       zxdg_output_manager_v1_get_xdg_output(s->output_manager, m->output);
   wl_output_add_listener(m->output, &output_listener, m);
   zxdg_output_v1_add_listener(m->xdg_output, &xdg_output_listener, m);
-  m->virtual_pointer =
-      zwlr_virtual_pointer_manager_v1_create_virtual_pointer_with_output(
-          s->virtual_pointer_manager, s->seat, m->output);
 
   m->initialized = true;
 }
@@ -161,11 +216,6 @@ void destroy_monitor(monitor *m) {
   }
   if (m->e2->initialized) {
     destroy_edge(m->e2);
-  }
-
-  if (m->virtual_pointer) {
-    zwlr_virtual_pointer_v1_destroy(m->virtual_pointer);
-    m->virtual_pointer = NULL;
   }
 
   if (m->xdg_output) {

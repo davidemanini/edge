@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "ipc-client.h"
+#include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 
 static void wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
                              uint32_t serial, struct wl_surface *surface,
@@ -83,8 +84,12 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
   }
   dir ^= s->reverse;
 
-  zwlr_virtual_pointer_v1_motion_absolute(m->virtual_pointer, 0, x, y,
-                                          m->logical.width, m->logical.height);
+  //  zwlr_virtual_pointer_v1_motion_absolute(m->virtual_pointer, 0, x, y,
+  //                                        m->logical.width,
+  //                                        m->logical.height);
+  zwlr_virtual_pointer_v1_motion_absolute(
+      s->virtual_pointer, 0, x + m->logical.x - s->geometry.x,
+      y + m->logical.y - s->geometry.y, s->geometry.width, s->geometry.height);
 
   wl_display_roundtrip(s->display);
 
@@ -229,6 +234,7 @@ int init_status(status *s, options opt) {
   s->shm = NULL;
   //  s->shm_m;
   s->virtual_pointer_manager = NULL;
+  s->virtual_pointer = NULL;
 
   s->m_begin = NULL;
   s->m_end = NULL;
@@ -255,6 +261,9 @@ int init_status(status *s, options opt) {
     print_log(LOG_ERROR, "virtual_pointer not available\n");
     return 1;
   }
+
+  s->virtual_pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(
+      s->virtual_pointer_manager, s->seat);
 
   // To retrive output information
   wl_display_roundtrip(s->display);

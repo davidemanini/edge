@@ -47,13 +47,12 @@ typedef struct {
   uint32_t registry_name;
   struct wl_output *output;
   struct zxdg_output_v1 *xdg_output;
-  struct zwlr_virtual_pointer_v1 *virtual_pointer;
 
   rect logical;
   rect logical_new;
   bool update_logical_size;
   bool update_logical_position;
-  int initialized_logical;
+  bool logical_is_valid;
 
   edge *e1;
   edge *e2;
@@ -90,6 +89,8 @@ typedef struct {
   list *m_end;
   monitor *current_monitor;
 
+  rect geometry;
+
   int update_event;
 
   int double_hit;
@@ -98,6 +99,7 @@ typedef struct {
   int sway_ipc_fd;
 
   struct zwlr_virtual_pointer_manager_v1 *virtual_pointer_manager;
+  struct zwlr_virtual_pointer_v1 *virtual_pointer;
   struct zxdg_output_manager_v1 *output_manager;
 
   int edge_orientation;
