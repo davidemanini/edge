@@ -136,6 +136,8 @@ void output_handle_done(void *data, struct wl_output *wl_output) {
   if (m->new_monitor) {
     m->e1 = list_append(&s->e_begin, &s->e_end, sizeof(edge));
     m->e2 = list_append(&s->e_begin, &s->e_end, sizeof(edge));
+    m->e1->initialized = false;
+    m->e2->initialized = false;
 
     if (s->edge_orientation == EDGE_HORIZONTAL) {
       if (init_edge(s, m, m->e1, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) < 0) {
