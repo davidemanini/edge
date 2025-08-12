@@ -15,8 +15,8 @@ static inline rect rect_max(rect r1, rect r2) {
       .x = min(r1.x, r2.x),
       .y = min(r1.y, r2.y),
   };
-  r3.width = max(r1.x + r1.width, r2.x + r3.width) - r3.x;
-  r3.height = max(r1.y + r1.height, r2.y + r3.height) - r3.x;
+  r3.width = max(r1.x + r1.width, r2.x + r2.width) - r3.x;
+  r3.height = max(r1.y + r1.height, r2.y + r2.height) - r3.y;
 
   return r3;
 }
