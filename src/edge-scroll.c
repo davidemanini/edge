@@ -1,10 +1,13 @@
 #include "edge-scroll.h"
 
 #include <assert.h>
+#include <bits/time.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "ipc-client.h"
+#include "src/log.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 
 static void wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
@@ -35,6 +38,10 @@ static void wl_pointer_leave(void *data, struct wl_pointer *wl_pointer,
   s->double_hit = -1;
 }
 
+static inline double timespec_diff(struct timespec t1, struct timespec t2) {
+  return t1.tv_sec - t2.tv_sec + 1.0e-9 * (t1.tv_nsec - t2.tv_nsec);
+}
+
 static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
                               uint32_t time, wl_fixed_t surface_x,
                               wl_fixed_t surface_y) {
@@ -48,6 +55,8 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
   char command[256];
   uint32_t len;
   char *reply;
+  struct timespec tnow;
+  double tdiff;
 
   if (s->double_hit > 0) {
     print_log(LOG_DEBUG, "We have already hit this edge %d times\n",
@@ -58,6 +67,15 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
   if (s->double_hit == -1) {
     print_log(LOG_ERROR,
               "Received a motion event, but the pointer never entered\n");
+    return;
+  }
+
+  clock_gettime(CLOCK_MONOTONIC, &tnow);
+  tdiff = timespec_diff(tnow, s->hit_time);
+
+  if (tdiff < .05) {
+    print_log(LOG_DEBUG, "Double hit. Skip edge scroll\n");
+    s->hit_time = tnow;
     return;
   }
 
@@ -104,6 +122,7 @@ static void wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
   free(reply);
 
   s->double_hit++;
+  s->hit_time = tnow;
 }
 
 static void wl_pointer_button(void *data, struct wl_pointer *wl_pointer,
@@ -241,6 +260,8 @@ int init_status(status *s, options opt) {
 
   s->e_begin = NULL;
   s->e_end = NULL;
+
+  clock_gettime(CLOCK_MONOTONIC, &s->hit_time);
 
   wl_registry_add_listener(s->registry, &registry_listener, s);
   wl_display_roundtrip(s->display);

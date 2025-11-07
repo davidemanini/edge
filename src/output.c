@@ -21,6 +21,22 @@ static inline rect rect_max(rect r1, rect r2) {
   return r3;
 }
 
+static inline void update_global_geometry(status *s) {
+  bool found_valid_monitor = false;
+  for (list *i = s->m_begin; i != NULL; i = i->n) {
+    monitor *m = i->v;
+    if (m->logical_is_valid) {
+      if (found_valid_monitor)
+        s->geometry = rect_max(s->geometry, m->logical);
+      else {
+        s->geometry = m->logical;
+        found_valid_monitor = true;
+      }
+    }
+  }
+  assert(found_valid_monitor);
+}
+
 static void zxdg_output_logical_position(void *data,
                                          struct zxdg_output_v1 *zxdg_output_v1,
                                          int32_t x, int32_t y) {
@@ -40,13 +56,7 @@ static void zxdg_output_logical_position(void *data,
     m->logical.height = m->logical_new.height;
     m->logical.x = x;
     m->logical.y = y;
-    s->geometry = m->logical;
-    for (list *i = s->m_begin; i != NULL; i = i->n) {
-      monitor *m2 = i->v;
-      if (m2->logical_is_valid) {
-        s->geometry = rect_max(s->geometry, m2->logical);
-      }
-    }
+    update_global_geometry(s);
   } else {
     m->update_logical_position = true;
     m->logical_new.x = x;
@@ -72,13 +82,7 @@ static void zxdg_output_logical_size(void *data,
     m->logical.height = height;
     m->logical.x = m->logical_new.x;
     m->logical.y = m->logical_new.y;
-    s->geometry = m->logical;
-    for (list *i = s->m_begin; i != NULL; i = i->n) {
-      monitor *m2 = i->v;
-      if (m2->logical_is_valid) {
-        s->geometry = rect_max(s->geometry, m2->logical);
-      }
-    }
+    update_global_geometry(s);
   } else {
     m->update_logical_position = true;
     m->logical_new.width = width;
@@ -234,4 +238,5 @@ void destroy_monitor(monitor *m) {
 
   status *s = m->state;
   list_delete_object(&s->m_begin, &s->m_end, m);
+  update_global_geometry(s);
 }

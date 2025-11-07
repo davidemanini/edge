@@ -1,6 +1,7 @@
 #ifndef EDGE_SCROLL_H
 #define EDGE_SCROLL_H
 
+#include <time.h>
 #include <wayland-client-core.h>
 #include <wayland-client-protocol.h>
 #include <wayland-client.h>
@@ -94,6 +95,7 @@ typedef struct {
   int update_event;
 
   int double_hit;
+  struct timespec hit_time;
   bool reverse;
 
   int sway_ipc_fd;
